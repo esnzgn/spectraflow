@@ -1,0 +1,464 @@
+---
+title: "SpectraFlow3 input files explained with a better toy MGF"
+author: "Ehsan"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(data.table)
+library(stringr)
+library(knitr)
+```
+
+# Goal
+
+This notebook does three things:
+
+1. reads the uploaded `SpectraFlow3()` code,
+2. inspects the uploaded MGF input files,
+3. creates and explains a **better toy MGF file** that is easier for learning and testing.
+
+The main SpectraFlow3 function comes from your uploaded `spectraflow3.R` file.
+
+# What SpectraFlow3 is doing overall
+
+The function `SpectraFlow3(files, actions, preferences)` is a rule-based MGF processor.
+
+In plain English, it does this:
+
+1. reads one or more `.mgf` files,
+2. finds every block between `BEGIN IONS` and `END IONS`,
+3. splits each block into a **header** and a **fragment spectrum**,
+4. computes helper variables such as precursor m/z, charge, fragment intensities, intensity ranks, and optional diagnostic-ion spectra,
+5. applies your requested `actions` one by one,
+6. writes a processed MGF file and/or a stats table.
+
+A few key behaviors visible in the code:
+
+- It reads each file with `data.table::fread()` and detects entries from `BEGIN IONS` / `END IONS`.
+- It parses header keys such as `TITLE`, `RTINSECONDS`, `PEPMASS`, and `CHARGE` into variables like `.title`, `.ret.time`, `.prec.mz`, `.prec.int.abs`, and `.prec.charge`.
+- It parses fragment lines into a two-column matrix `.spectrum` with `mz` and `int`.
+- It computes fragment-level summaries such as `.fragm.n`, `.fragm.int.rel`, `.fragm.int.rank`, `.fragm.int.fract`, and `.fragm.int.rank.fract`.
+- If diagnostic-ion logic is requested, it builds `.diagn.spectrum` and corresponding diagnostic intensity summaries.
+- It then loops over the `actions` list and applies filters/pruning/stat calculations in the order you gave them. The accepted actions include fragment pruning, diagnostic-ion pruning, precursor filters, custom entry filters, and `stats`. The output is saved with `_processed.mgf` and `_stats.txt` suffixes. 
+
+# Important caveats I noticed in the code
+
+These are worth keeping in mind when you test it:
+
+1. `recalibrate` is present only as commented code and is **not functional yet**.
+2. The code assumes the first entry's header layout is representative for the whole file, because it discovers header row positions from the first entry and then reuses them.
+3. `prune.diagn.int` and `prune.diagn.custom` look logically incomplete, because after subsetting `.diagn.spectrum`, the code rebuilds `diagn.which` from `actions$prune.diagn.mz` and overwrites the result again. So the later intensity/custom pruning may not actually persist as intended.
+4. `filter.prec.int` expects precursor-intensity-derived variables such as `.prec.int.abs`, but relative/rank/fraction versions are referenced even though they are not fully constructed the same way as fragment variables.
+
+# Read and summarize the uploaded MGF files
+
+## Helper parser
+
+```{r helper-parser}
+parse_mgf <- function(path) {
+  x <- readLines(path, warn = FALSE)
+  entries <- list()
+  current <- NULL
+  entry_id <- 0
+  
+  for (line in x) {
+    line <- trimws(line)
+    if (line == "BEGIN IONS") {
+      entry_id <- entry_id + 1
+      current <- list(header = list(), peaks = data.frame(mz = numeric(), intensity = numeric()))
+    } else if (line == "END IONS") {
+      entries[[entry_id]] <- current
+      current <- NULL
+    } else if (!is.null(current) && grepl("=", line, fixed = TRUE)) {
+      parts <- strsplit(line, "=", fixed = TRUE)[[1]]
+      key <- parts[1]
+      value <- paste(parts[-1], collapse = "=")
+      current$header[[key]] <- value
+    } else if (!is.null(current) && nzchar(line)) {
+      nums <- str_split_fixed(line, "[ \t]+", 2)
+      current$peaks <- rbind(current$peaks,
+                             data.frame(mz = as.numeric(nums[1]), intensity = as.numeric(nums[2])))
+    }
+  }
+  entries
+}
+
+summarise_mgf <- function(path) {
+  entries <- parse_mgf(path)
+  peak_counts <- sapply(entries, function(e) nrow(e$peaks))
+  charges <- sapply(entries, function(e) gsub("\\D", "", e$header$CHARGE %||% NA_character_))
+  rts <- suppressWarnings(as.numeric(sapply(entries, function(e) e$header$RTINSECONDS %||% NA_character_)))
+  pepmzs <- suppressWarnings(as.numeric(sapply(entries, function(e) strsplit(e$header$PEPMASS %||% "", "\\s+")[[1]][1])))
+  
+  data.frame(
+    file = basename(path),
+    n_entries = length(entries),
+    min_fragments = min(peak_counts),
+    median_fragments = median(peak_counts),
+    max_fragments = max(peak_counts),
+    first_title = entries[[1]]$header$TITLE,
+    min_rt = min(rts, na.rm = TRUE),
+    max_rt = max(rts, na.rm = TRUE),
+    min_precursor_mz = min(pepmzs, na.rm = TRUE),
+    max_precursor_mz = max(pepmzs, na.rm = TRUE),
+    charge_values = paste(sort(unique(charges)), collapse = ", ")
+  )
+}
+
+`%||%` <- function(a, b) if (!is.null(a) && length(a) > 0) a else b
+```
+
+## Uploaded files
+
+```{r file-list}
+mgf_files <- c(
+  "/mnt/data/threentries.mgf",
+  "/mnt/data/threentries_rev.mgf",
+  "/mnt/data/justfewentries.mgf",
+  "/mnt/data/evensmallertest.mgf",
+  "/mnt/data/evenmoresmallertest.mgf"
+)
+
+basename(mgf_files)
+```
+
+## Summary table
+
+```{r file-summary}
+mgf_summary <- rbindlist(lapply(mgf_files, summarise_mgf), fill = TRUE)
+kable(mgf_summary, digits = 2)
+```
+
+# What each uploaded MGF file seems to be for
+
+## 1. `threentries.mgf`
+
+This is the cleanest teaching file.
+
+- It has exactly **3 entries**.
+- Each entry has **6 fragment peaks**.
+- The retention times are exactly `1`, `2`, and `3` seconds.
+- The precursor m/z values are exactly `100`, `200`, and `300`.
+- The charges are exactly `2+`, `4+`, and `6+`.
+
+So this file is clearly meant for **simple logic testing**: charge filters, precursor m/z filters, entry ordering, and small spectrum pruning.
+
+```{r show-threeentries}
+cat(readLines("/mnt/data/threentries.mgf"), sep = "\n")
+```
+
+## 2. `threentries_rev.mgf`
+
+This is the same 3-entry toy file, but the order is reversed.
+
+That makes it useful for checking whether SpectraFlow3 behaves correctly when entry order changes. In a well-behaved pipeline, the filtering result should depend on the content of each entry, not on whether scan 1 appears before scan 3.
+
+```{r show-threeentries-rev}
+cat(readLines("/mnt/data/threentries_rev.mgf"), sep = "\n")
+```
+
+## 3. `justfewentries.mgf`
+
+This is the next step up from the 3-entry toy file.
+
+- It contains **34 entries**.
+- The first entries are real-looking scans from the same raw file.
+- Fragment counts vary a lot, from very small entries to much larger ones.
+- Charges are mostly `2+` and `3+`, with one `6+`.
+
+So this file is good for **small realistic testing** without being too large.
+
+## 4. `evensmallertest.mgf`
+
+Despite the name, this is actually larger than `justfewentries.mgf`.
+
+- It contains **379 entries**.
+- Charges are mostly `2+` and `3+`.
+- Some entries have very many peaks.
+
+This is more like a medium benchmark file for checking runtime and stability.
+
+## 5. `evenmoresmallertest.mgf`
+
+This sits between the previous two in size.
+
+- It contains **57 entries**.
+- It is still real-looking data from the same acquisition series.
+- It is useful when you want something more realistic than `threentries.mgf`, but smaller than `evensmallertest.mgf`.
+
+# Why your current toy files are good but still limited
+
+Your current toy files are useful because they are small and easy to inspect by eye.
+
+But they have some limits:
+
+1. the 3-entry files are too simple to demonstrate many actions at once,
+2. they do not clearly showcase diagnostic-ion logic,
+3. they do not include one entry with intentionally very low fragment count,
+4. they do not include a deliberate combination of entries that should pass some filters and fail others in an obvious way.
+
+That is why I made a better teaching file below.
+
+# A better toy MGF file
+
+This file was designed specifically to teach SpectraFlow3 logic.
+
+It includes entries that deliberately differ in:
+
+- retention time,
+- precursor m/z,
+- precursor charge,
+- fragment count,
+- presence or absence of diagnostic ions,
+- intensity ranking.
+
+## Write the better toy file
+
+```{r write-better-toy}
+better_toy_lines <- c(
+  "BEGIN IONS",
+  "TITLE=toy_scan_A_keep",
+  "RTINSECONDS=60",
+  "PEPMASS=500.2000 120000",
+  "CHARGE=2+",
+  "126.0550 5000",
+  "150.1000 200",
+  "184.0733 9000",
+  "300.1500 800",
+  "450.2000 300",
+  "END IONS",
+  "BEGIN IONS",
+  "TITLE=toy_scan_B_drop_charge",
+  "RTINSECONDS=62",
+  "PEPMASS=500.2500 80000",
+  "CHARGE=3+",
+  "126.0555 4000",
+  "184.0728 8500",
+  "301.1600 600",
+  "451.2100 250",
+  "END IONS",
+  "BEGIN IONS",
+  "TITLE=toy_scan_C_drop_rt",
+  "RTINSECONDS=140",
+  "PEPMASS=650.3000 50000",
+  "CHARGE=2+",
+  "110.0500 100",
+  "200.1200 300",
+  "350.1700 7000",
+  "700.3000 500",
+  "END IONS",
+  "BEGIN IONS",
+  "TITLE=toy_scan_D_low_fragments",
+  "RTINSECONDS=65",
+  "PEPMASS=510.2100 30000",
+  "CHARGE=2+",
+  "126.0550 1000",
+  "184.0733 1200",
+  "END IONS",
+  "BEGIN IONS",
+  "TITLE=toy_scan_E_rank_demo",
+  "RTINSECONDS=68",
+  "PEPMASS=700.4000 95000",
+  "CHARGE=2+",
+  "100.0000 100",
+  "126.0550 10000",
+  "184.0733 6000",
+  "250.2000 3000",
+  "400.3000 500",
+  "900.0000 200",
+  "END IONS"
+)
+
+better_toy_path <- "/mnt/data/spectraflow_better_toy.mgf"
+writeLines(better_toy_lines, better_toy_path)
+cat(readLines(better_toy_path), sep = "\n")
+```
+
+## Summary of the better toy file
+
+```{r better-toy-summary}
+kable(summarise_mgf(better_toy_path), digits = 2)
+```
+
+# Why this better toy file is more useful
+
+## Entry-by-entry design
+
+### `toy_scan_A_keep`
+
+This is the main positive-control entry.
+
+- RT is 60 seconds.
+- Charge is 2+.
+- It contains two common teaching diagnostic ions: `126.0550` and `184.0733`.
+- It has enough peaks to survive fragment-count filters.
+
+So this entry should usually **pass** filters like:
+
+- retention time around 60,
+- charge equals 2,
+- at least 3 fragments,
+- diagnostic ion m/z near 126.055 or 184.0733.
+
+### `toy_scan_B_drop_charge`
+
+This entry is similar to A, but the charge is 3+.
+
+So it is useful for testing `filter.prec.charge`.
+
+### `toy_scan_C_drop_rt`
+
+This entry has charge 2+, but its RT is 140 seconds.
+
+So it is useful for testing `filter.ret.time`.
+
+### `toy_scan_D_low_fragments`
+
+This entry has only 2 fragment peaks.
+
+So it is useful for testing `filter.fragm.n`.
+
+### `toy_scan_E_rank_demo`
+
+This entry has 6 peaks with clearly different intensities.
+
+So it is useful for testing:
+
+- `prune.fragm.int` using absolute intensity,
+- `prune.fragm.int` using relative intensity,
+- rank-based pruning,
+- custom stats such as mean intensity or number of high-intensity peaks.
+
+# Toy examples of what SpectraFlow3 would do
+
+## Example 1: keep only charge 2 and RT around 60 to 70
+
+```{r example1-actions}
+actions1 <- list(
+  filter.ret.time = list(time = list(c(60, 70)), tol = 0),
+  filter.prec.charge = list(value = c(2))
+)
+actions1
+```
+
+Expected survivors:
+
+- `toy_scan_A_keep`
+- `toy_scan_D_low_fragments`
+- `toy_scan_E_rank_demo`
+
+Expected removals:
+
+- `toy_scan_B_drop_charge` because charge is 3+
+- `toy_scan_C_drop_rt` because RT is 140
+
+## Example 2: require at least 3 fragment peaks
+
+```{r example2-logic}
+entries_better <- parse_mgf(better_toy_path)
+data.frame(
+  title = sapply(entries_better, function(e) e$header$TITLE),
+  fragment_count = sapply(entries_better, function(e) nrow(e$peaks))
+) |> kable()
+```
+
+With `filter.fragm.n = list(n = c(3, Inf))`, `toy_scan_D_low_fragments` should be removed.
+
+## Example 3: extract diagnostic ions near 126.055 and 184.0733
+
+```{r example3-diagnostic-demo}
+find_diag <- function(peaks, targets, tol = 0.01) {
+  keep <- rep(FALSE, nrow(peaks))
+  for (t in targets) {
+    keep <- keep | (peaks$mz >= (t - tol) & peaks$mz <= (t + tol))
+  }
+  peaks[keep, , drop = FALSE]
+}
+
+diag_demo <- lapply(entries_better, function(e) {
+  out <- find_diag(e$peaks, targets = c(126.0550, 184.0733), tol = 0.01)
+  data.frame(title = e$header$TITLE, n_diagnostic = nrow(out))
+})
+
+kable(rbindlist(diag_demo))
+```
+
+Interpretation:
+
+- A, B, D, and E contain those diagnostic ions.
+- C does not.
+
+So `prune.diagn.mz` is much easier to understand with this file than with the older 3-entry file.
+
+## Example 4: keep only high-intensity fragments in `toy_scan_E_rank_demo`
+
+```{r example4-rank-demo}
+scan_e <- entries_better[[5]]$peaks
+scan_e$rel_int <- scan_e$intensity / max(scan_e$intensity)
+scan_e$rank <- rank(-scan_e$intensity, ties.method = "first")
+kable(scan_e, digits = 4)
+```
+
+Here the strongest peaks are the diagnostic ions, so `prune.fragm.int` becomes visually easy to follow.
+
+# Suggested learning order for testing SpectraFlow3
+
+A good progression would be:
+
+1. start with `threentries.mgf` for basic entry filters,
+2. move to `threentries_rev.mgf` to prove order does not matter,
+3. use `spectraflow_better_toy.mgf` for combined filter logic and diagnostic-ion examples,
+4. use `justfewentries.mgf` for small realistic testing,
+5. use `evenmoresmallertest.mgf` and `evensmallertest.mgf` for larger runtime checks.
+
+# Minimal runnable SpectraFlow3 example
+
+This shows the shape of the inputs, even if you do not execute it immediately.
+
+```{r eval=FALSE}
+source("/mnt/data/spectraflow3.R")
+
+library(data.table)
+library(stringr)
+library(future)
+library(doFuture)
+library(foreach)
+library(progressr)
+
+registerDoFuture()
+plan(sequential)
+handlers("txtprogressbar")
+
+actions <- list(
+  filter.ret.time = list(time = list(c(60, 70)), tol = 0),
+  filter.prec.charge = list(value = c(2)),
+  filter.fragm.n = list(n = c(3, 100)),
+  prune.diagn.mz = list(mz = list(126.0550, 184.0733), tol = 0.01, tol.units = "Da"),
+  stats = list(id = "n_fragments_after_filters", code = "nrow(.spectrum)"),
+  stats = list(id = "n_diagnostic_peaks", code = ".diagn.n")
+)
+
+preferences <- list(fread.threads = 1)
+
+SpectraFlow3(
+  files = "/mnt/data/spectraflow_better_toy.mgf",
+  actions = actions,
+  preferences = preferences
+)
+```
+
+# Final takeaway
+
+Your uploaded files form a very sensible ladder of test data:
+
+- `threentries.mgf` and `threentries_rev.mgf` are excellent for tiny deterministic tests,
+- `justfewentries.mgf` is good for realistic small-scale debugging,
+- `evenmoresmallertest.mgf` and `evensmallertest.mgf` are better for larger practical testing.
+
+The new `spectraflow_better_toy.mgf` is a better teaching dataset because it was intentionally built so that each entry demonstrates one clear SpectraFlow3 behavior.
