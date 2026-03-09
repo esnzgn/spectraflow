@@ -9,7 +9,7 @@ library(shinyWidgets)
 library(future)
 library(progressr)
 
-source("spectraflow3.R")
+source("SpectraFlow.R")
 source(file.path("R", "helpers.R"))
 
 plan(sequential)
@@ -103,7 +103,7 @@ ui <- page_navbar(
       sidebarPanel(
         width = 4,
         h4("Configure SpectraFlow actions"),
-        p("These controls generate the same named action list structure expected by the original SpectraFlow3 engine."),
+        p("These controls generate the same named action list structure expected by the original SpectraFlow engine."),
         accordion(
           accordion_panel(
             "Header filters",
@@ -184,13 +184,13 @@ ui <- page_navbar(
           card_body(tags$pre(style = "white-space: pre-wrap;", textOutput("actions_r_code")))
         ),
         card(
-          card_header("How this maps to SpectraFlow3"),
+          card_header("How this maps to SpectraFlow"),
           card_body(
             tags$ol(
               tags$li("Upload MGF files in the Overview tab and inspect their structure."),
               tags$li("Enable the filters, pruning steps, diagnostic-ion rules, and stats you need."),
               tags$li("Click Build workflow to generate the ordered actions list."),
-              tags$li("Run the workflow in the Processing tab. The app calls SpectraFlow3(files, actions, preferences) behind the scenes."),
+              tags$li("Run the workflow in the Processing tab. The app calls SpectraFlow(files, actions, preferences) behind the scenes."),
               tags$li("Download the processed MGF and stats files, or export the action list to reuse in scripts or batch runs.")
             )
           )
@@ -234,7 +234,7 @@ ui <- page_navbar(
       card(
         card_header("Recommended app structure"),
         card_body(
-          tags$pre("spectraflow_shiny/\n├── app.R\n├── spectraflow3.R\n├── R/\n│   └── helpers.R\n└── renv.lock   # optional for reproducibility")
+          tags$pre("spectraflow_shiny/\n├── app.R\n├── spectraflow.R\n├── R/\n│   └── helpers.R\n└── renv.lock   # optional for reproducibility")
         )
       ),
       card(
@@ -242,7 +242,7 @@ ui <- page_navbar(
         card_body(
           tags$ol(
             tags$li("Install packages: shiny, bslib, plotly, DT, data.table, ggplot2, shinycssloaders, shinyWidgets, future, progressr."),
-            tags$li("Place your original spectraflow3.R next to app.R."),
+            tags$li("Place your original spectraflow.R next to app.R."),
             tags$li("Run locally with shiny::runApp()."),
             tags$li("Deploy to shinyapps.io using rsconnect::deployApp() or to Posit Connect / a Shiny Server."),
             tags$li("For large MGF files, raise upload size via options(shiny.maxRequestSize = 1024^3) and consider background workers.")
@@ -420,7 +420,7 @@ server <- function(input, output, session) {
     run_dir <- file.path(tempdir(), input$run_label)
     dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
 
-    file.copy(from = "/mnt/data/spectraflow3.R", to = file.path(run_dir, "spectraflow3.R"), overwrite = TRUE)
+    file.copy(from = "/mnt/data/spectraflow.R", to = file.path(run_dir, "spectraflow.R"), overwrite = TRUE)
     oldwd <- getwd()
     on.exit(setwd(oldwd), add = TRUE)
     setwd(run_dir)
@@ -440,7 +440,7 @@ server <- function(input, output, session) {
 
     res <- tryCatch({
       out <- capture.output(with_progress({
-        SpectraFlow3(files = run_paths, actions = actions, preferences = preferences)
+        SpectraFlow(files = run_paths, actions = actions, preferences = preferences)
       }), type = "output")
       list(ok = TRUE, log = paste(c(log_text, out), collapse = "\n"))
     }, error = function(e) {

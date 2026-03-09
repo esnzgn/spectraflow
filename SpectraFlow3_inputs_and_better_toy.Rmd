@@ -1,5 +1,5 @@
 ---
-title: "SpectraFlow3 input files explained with a better toy MGF"
+title: "SpectraFlow input files explained with a better toy MGF"
 author: "Ehsan"
 output:
   html_document:
@@ -19,15 +19,15 @@ library(knitr)
 
 This notebook does three things:
 
-1. reads the uploaded `SpectraFlow3()` code,
+1. reads the uploaded `SpectraFlow()` code,
 2. inspects the uploaded MGF input files,
 3. creates and explains a **better toy MGF file** that is easier for learning and testing.
 
-The main SpectraFlow3 function comes from your uploaded `spectraflow3.R` file.
+The main SpectraFlow function comes from your uploaded `SpectraFlow.R` file.
 
-# What SpectraFlow3 is doing overall
+# What SpectraFlow is doing overall
 
-The function `SpectraFlow3(files, actions, preferences)` is a rule-based MGF processor.
+The function `SpectraFlow(files, actions, preferences)` is a rule-based MGF processor.
 
 In plain English, it does this:
 
@@ -38,12 +38,12 @@ In plain English, it does this:
 5. applies your requested `actions` one by one,
 6. writes a processed MGF file and/or a stats table.
 
-A few key behaviors visible in the code:
+A few key behaviors in the code:
 
-- It reads each file with `data.table::fread()` and detects entries from `BEGIN IONS` / `END IONS`.
-- It parses header keys such as `TITLE`, `RTINSECONDS`, `PEPMASS`, and `CHARGE` into variables like `.title`, `.ret.time`, `.prec.mz`, `.prec.int.abs`, and `.prec.charge`.
-- It parses fragment lines into a two-column matrix `.spectrum` with `mz` and `int`.
-- It computes fragment-level summaries such as `.fragm.n`, `.fragm.int.rel`, `.fragm.int.rank`, `.fragm.int.fract`, and `.fragm.int.rank.fract`.
+- Reads each file with `data.table::fread()` and detects entries from `BEGIN IONS` / `END IONS`.
+- Parses header keys such as `TITLE`, `RTINSECONDS`, `PEPMASS`, and `CHARGE` into variables like `.title`, `.ret.time`, `.prec.mz`, `.prec.int.abs`, and `.prec.charge`.
+- Parses fragment lines into a two-column matrix `.spectrum` with `mz` and `int`.
+- Computes fragment-level summaries such as `.fragm.n`, `.fragm.int.rel`, `.fragm.int.rank`, `.fragm.int.fract`, and `.fragm.int.rank.fract`.
 - If diagnostic-ion logic is requested, it builds `.diagn.spectrum` and corresponding diagnostic intensity summaries.
 - It then loops over the `actions` list and applies filters/pruning/stat calculations in the order you gave them. The accepted actions include fragment pruning, diagnostic-ion pruning, precursor filters, custom entry filters, and `stats`. The output is saved with `_processed.mgf` and `_stats.txt` suffixes. 
 
@@ -157,7 +157,7 @@ cat(readLines("/mnt/data/threentries.mgf"), sep = "\n")
 
 This is the same 3-entry toy file, but the order is reversed.
 
-That makes it useful for checking whether SpectraFlow3 behaves correctly when entry order changes. In a well-behaved pipeline, the filtering result should depend on the content of each entry, not on whether scan 1 appears before scan 3.
+That makes it useful for checking whether SpectraFlow behaves correctly when entry order changes. In a well-behaved pipeline, the filtering result should depend on the content of each entry, not on whether scan 1 appears before scan 3.
 
 ```{r show-threeentries-rev}
 cat(readLines("/mnt/data/threentries_rev.mgf"), sep = "\n")
@@ -207,7 +207,7 @@ That is why I made a better teaching file below.
 
 # A better toy MGF file
 
-This file was designed specifically to teach SpectraFlow3 logic.
+This file was designed specifically to teach SpectraFlow logic.
 
 It includes entries that deliberately differ in:
 
@@ -335,7 +335,7 @@ So it is useful for testing:
 - rank-based pruning,
 - custom stats such as mean intensity or number of high-intensity peaks.
 
-# Toy examples of what SpectraFlow3 would do
+# Toy examples of what SpectraFlow would do
 
 ## Example 1: keep only charge 2 and RT around 60 to 70
 
@@ -407,7 +407,7 @@ kable(scan_e, digits = 4)
 
 Here the strongest peaks are the diagnostic ions, so `prune.fragm.int` becomes visually easy to follow.
 
-# Suggested learning order for testing SpectraFlow3
+# Suggested learning order for testing SpectraFlow
 
 A good progression would be:
 
@@ -417,12 +417,12 @@ A good progression would be:
 4. use `justfewentries.mgf` for small realistic testing,
 5. use `evenmoresmallertest.mgf` and `evensmallertest.mgf` for larger runtime checks.
 
-# Minimal runnable SpectraFlow3 example
+# Minimal runnable SpectraFlow example
 
 This shows the shape of the inputs, even if you do not execute it immediately.
 
 ```{r eval=FALSE}
-source("/mnt/data/spectraflow3.R")
+source("/mnt/data/SpectraFlow.R")
 
 library(data.table)
 library(stringr)
@@ -446,7 +446,7 @@ actions <- list(
 
 preferences <- list(fread.threads = 1)
 
-SpectraFlow3(
+SpectraFlow(
   files = "/mnt/data/spectraflow_better_toy.mgf",
   actions = actions,
   preferences = preferences
@@ -461,4 +461,4 @@ Your uploaded files form a very sensible ladder of test data:
 - `justfewentries.mgf` is good for realistic small-scale debugging,
 - `evenmoresmallertest.mgf` and `evensmallertest.mgf` are better for larger practical testing.
 
-The new `spectraflow_better_toy.mgf` is a better teaching dataset because it was intentionally built so that each entry demonstrates one clear SpectraFlow3 behavior.
+The new `spectraflow_better_toy.mgf` is a better teaching dataset because it was intentionally built so that each entry demonstrates one clear SpectraFlow behavior.
