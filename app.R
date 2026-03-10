@@ -250,6 +250,36 @@ ui <- page_navbar(
         )
       )
     )
+  ),
+  
+  nav_panel(
+    "Pipline",
+    layout_columns(
+      col_widths = c(6, 6),
+      card(
+        card_header("Recommended app structure"),
+        card_body(
+          tags$pre("SpectraFlow3()
+                      ├── initialize run
+                      ├── interpret actions
+                      ├── decide what data pieces are needed
+                      ├── loop over files
+                      │     ├── read MGF file
+                      │     ├── split file into entries
+                      │     ├── loop over entries
+                      │     │     ├── parse header
+                      │     │     ├── parse spectrum
+                      │     │     ├── derive variables
+                      │     │     ├── apply actions one by one
+                      │     │     ├── create output object
+                      │     ├── combine entry outputs
+                      │     ├── write processed MGF
+                      │     ├── write stats
+                      └── finish and print summary"
+          )
+        )
+      )
+    )
   )
 )
 
@@ -483,3 +513,4 @@ server <- function(input, output, session) {
 }
 
 shinyApp(ui, server)
+0
